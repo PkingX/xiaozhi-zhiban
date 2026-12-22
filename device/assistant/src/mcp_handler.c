@@ -27,6 +27,7 @@
 #include "platform_power.h"
 #include "use_limit.h"
 #include "display_ctrl.h"
+#include "message_service.h"      /* 局域网留言服务客户端 */
 #include "reverse/applib_api.h"   /* get_config/set_config/sync_config (libapconfig) */
 
 /* 动态加载符号的宏，加载失败时输出警告日志 */
@@ -586,6 +587,71 @@ static int exec_tool(mcp_handler_t *mcp, const char *name, const char *args_json
         return 0;
     }
 
+    /* ===== 局域网留言服务工具（对接 xiaozhi-message-service）===== */
+
+    /* 查询未读留言数：孩子问"有几条留言"时调用 */
+    if (strcmp(name, "self.message_count") == 0)
+    {
+        int n = 0;
+        if (msg_service_count(MSG_DEFAULT_READER, &n) < 0)
+        {
+            snprintf(result, result_size, "留言服务暂时连不上，稍后再试");
+            return 0;
+        }
+        if (n > 0)
+            snprintf(result, result_size, "当前有%d条新留言，可以说「播放留言」来听", n);
+        else
+            snprintf(result, result_size, "现在没有新的留言哦");
+        return 0;
+    }
+
+    /* 拉取并播报留言：孩子说"播放留言/听留言"时调用，consume=1 标记已读防重复 */
+    if (strcmp(name, "self.message_list") == 0)
+    {
+        int n = 0;
+        if (msg_service_list(MSG_DEFAULT_READER, 1, result, result_size, &n) < 0)
+            return 0; /* msg_service_list 已把友好提示写入 result */
+        PLOG_I("MCP", "message_list: 拉取%d条留言", n);
+        return 0;
+    }
+
+    /* 孩子口述留言：从 arguments.content 取内容，发给家长 */
+    if (strcmp(name, "self.message_add") == 0)
+    {
+        char content[520] = {0};
+        if (args_json && args_len > 0)
+            find_string(args_json, args_len, "content", content, sizeof(content));
+        if (content[0] == '\0')
+        {
+            snprintf(result, result_size, "没听清楚要留什么言，再说一遍试试");
+            return 0;
+        }
+        if (msg_service_add("孩子", "parent", content, result, result_size) < 0)
+            return 0;
+        PLOG_I("MCP", "message_add: 已发送孩子留言(len=%d)", (int)strlen(content));
+        return 0;
+    }
+
+    /* 配置留言服务地址：家长设置用，形如 "self.msg_setup http://192.168.1.10:8090" */
+    if (strncmp(name, "self.msg_setup ", 15) == 0)
+    {
+        const char *url = name + 15;
+        while (*url == ' ')
+            url++;
+        if (*url == '\0')
+        {
+            snprintf(result, result_size, "请提供留言服务地址，例如 http://192.168.1.10:8090");
+            return 0;
+        }
+        if (msg_service_set_url(url) < 0)
+        {
+            snprintf(result, result_size, "留言服务地址保存失败");
+            return 0;
+        }
+        snprintf(result, result_size, "留言服务地址已设置为 %s，还需设置密钥才能使用", url);
+        return 0;
+    }
+
     /* 列出所有可用的MCP工具 */
     if (strcmp(name, "self.get_mcp_tools") == 0)
     {
@@ -603,7 +669,10 @@ static int exec_tool(mcp_handler_t *mcp, const char *name, const char *args_json
                  "10.self.limit_delay N - Extend usage time N minutes when daily limit reached (再延长N分钟); "
                  "11.self.screen_off_set N - Set screen-off idle seconds (0=off); "
                  "12.self.screen_off_now - Turn off screen immediately, voice chat continues; "
-                 "13.self.screen_on_now - Turn screen back on. 亮屏/打开屏幕");
+                 "13.self.screen_on_now - Turn screen back on. 亮屏/打开屏幕; "
+                 "14.self.message_count - Check new messages. 有没有留言/几条留言; "
+                 "15.self.message_list - Play unread messages. 播放留言/听留言; "
+                 "16.self.message_add content - Leave a message for parents. 给爸爸妈妈留言");
         return 0;
     }
 
@@ -727,10 +796,10 @@ void mcp_handler_process_message(mcp_handler_t *mcp, const char *json, size_t le
             PLOG_I("MCP", "tools/list 请求, ID=%lld", (long long)id);
             if (mcp->send_json)
             {
-                /* 11 个工具的长描述实测逼近 5K(2026-08-30 事故: 5120 截断
-                 * 产生非法 JSON, 云端解析失败即断连 → "唤醒后秒退"),
-                 * 扩到 8192 并加截断熔断日志 */
-                char json[8192];
+                /* 工具描述实测逼近 5K(2026-08-30 事故: 5120 截断产生非法
+                 * JSON → 云端解析失败断连 → "唤醒后秒退")。
+                 * 加入 3 个留言工具后扩到 12288 并保留截断熔断日志 */
+                char json[12288];
                 int n = snprintf(json, sizeof(json),
                                  "{\"type\":\"mcp\",\"payload\":{\"jsonrpc\":\"2.0\",\"id\":%lld,"
                                  "\"result\":{\"tools\":["
@@ -745,7 +814,10 @@ void mcp_handler_process_message(mcp_handler_t *mcp, const char *json, size_t le
                                  "{\"name\":\"self.limit_delay\",\"description\":\"Extend usage N minutes, needs parent enable. 延长时间/再玩N分钟. Append minutes: self.limit_delay 10\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
                                  "{\"name\":\"self.screen_off_now\",\"description\":\"Turn off screen now, voice chat continues. 关屏幕/息屏. Touch wakes screen.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
                                  "{\"name\":\"self.screen_on_now\",\"description\":\"Turn the screen back on after it was turned off. Use when user says 亮屏/打开屏幕/把屏幕点亮.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
-                                 "{\"name\":\"self.poweroff\",\"description\":\"Shut down device with native animation, for 关机/关闭/不玩了/睡觉. NOT for 重启 (use self.reboot).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}},\"annotations\":{\"audience\":[\"user\"]}}"
+                                 "{\"name\":\"self.poweroff\",\"description\":\"Shut down device with native animation, for 关机/关闭/不玩了/睡觉. NOT for 重启 (use self.reboot).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}},\"annotations\":{\"audience\":[\"user\"]}},"
+                                 "{\"name\":\"self.message_count\",\"description\":\"查询是否有新留言. 用户问『有没有留言/有几条留言』时调用\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+                                 "{\"name\":\"self.message_list\",\"description\":\"播放新留言, 自动标记已读防重复. 用户说『播放留言/听留言/读留言』时调用. 返回内容直接念给小孩听\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},"
+                                 "{\"name\":\"self.message_add\",\"description\":\"给爸爸妈妈留言. 孩子说『给爸爸妈妈留言：内容』时调用, 把留言内容放进 content 参数. 例: 我今天考了100分\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"content\":{\"type\":\"string\",\"description\":\"留言内容\"}},\"required\":[\"content\"]}}"
                                  "]}}}",
                                  (long long)id);
                 if (n >= (int)sizeof(json) - 1)

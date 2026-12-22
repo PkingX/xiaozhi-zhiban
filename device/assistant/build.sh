@@ -105,6 +105,9 @@ $CC $COMMON_CFLAGS -c "$PROJECT_DIR/src/audio_precache.c" -o "$BUILD_DIR/audio_p
 echo "[17/20] Compiling mcp_handler.o"
 $CC $COMMON_CFLAGS -c "$PROJECT_DIR/src/mcp_handler.c" -o "$BUILD_DIR/mcp_handler.o"
 
+echo "[17a/20] Compiling message_service.o"
+$CC $COMMON_CFLAGS -c "$PROJECT_DIR/src/message_service.c" -o "$BUILD_DIR/message_service.o"
+
 echo "[18/20] Compiling api_server.o"
 $CC $COMMON_CFLAGS -c "$PROJECT_DIR/src/api_server.c" -o "$BUILD_DIR/api_server.o"
 
@@ -142,6 +145,7 @@ $CC --sysroot=$SYSROOT \
     $BUILD_DIR/audio_recorder.o \
     $BUILD_DIR/audio_precache.o \
     $BUILD_DIR/mcp_handler.o \
+    $BUILD_DIR/message_service.o \
     $BUILD_DIR/api_server.o \
     $BUILD_DIR/diag_module.o \
     $BUILD_DIR/audioproc.o \
