@@ -59,6 +59,7 @@
 #include "audio_recorder.h"
 #include "mcp_handler.h"
 #include "api_server.h"
+#include "message_service.h"
 #include "app_context.h"
 
 /* 解决某些工具链缺少 __nan 链接符号的问题 */
@@ -272,6 +273,58 @@ static void subtitle_clear(void)
     g_subtitle_hide_ms = 0;
     pthread_mutex_unlock(&g_subtitle_mutex);
     sair_subtitle_clear();
+}
+
+/* ---- 新留言屏幕提示 (Idle 态主循环 tick) ----
+ * 轮询线程在 message_service.c 后台查未读数; 本函数只在 Idle 态消费:
+ * 未读数新增时推一次字幕 + happy 表情, 提示孩子说"播放留言"。
+ * 去重: 用 g_msg_last_shown 记住上次提示的未读数, 归零时复位, 避免反复提示。
+ * 只在 Idle 调用, 绝不打断进行中的对话。 */
+#define MSG_NOTIFY_HIDE_MS 12000   /* 提示字幕停留 12s 后自动清屏 */
+static int g_msg_last_shown = 0;
+
+static void msg_notify_tick(void)
+{
+    int ok = 0;
+    int n = msg_notify_get_unread(&ok);
+    if (!ok)
+        return; /* 服务未配置或尚未成功查询过, 不提示 */
+
+    if (n <= 0)
+    {
+        /* 留言已读完(播报后 msg_notify_clear() 也会置0): 复位去重状态 */
+        if (g_msg_last_shown != 0)
+        {
+            g_msg_last_shown = 0;
+            PLOG_I("MSG", "留言已清空, 提示状态复位");
+        }
+        return;
+    }
+
+    /* 未读数比上次提示时变多 = 有新留言到达 */
+    if (n <= g_msg_last_shown)
+        return;
+
+    g_msg_last_shown = n;
+    char tip[160];
+    snprintf(tip, sizeof(tip), "📩 有%d条新留言，快对我说「播放留言」", n);
+
+    /* 推字幕(整句上屏, 设自动隐藏), 并广播 happy 表情 */
+    pthread_mutex_lock(&g_subtitle_mutex);
+    g_subtitle.type = SUBTITLE_TYPE_TTS;
+    strncpy(g_subtitle.content, tip, SUBTITLE_MAX_LEN - 1);
+    g_subtitle.content[SUBTITLE_MAX_LEN - 1] = '\0';
+    g_type_done = 1;            /* 不走打字机, 整句直接上屏 */
+    g_type_chars = 0;
+    g_type_shown = 0;
+    g_subtitle_hide_ms = get_time_ms() + MSG_NOTIFY_HIDE_MS;
+    pthread_mutex_unlock(&g_subtitle_mutex);
+    sair_subtitle_push(tip);
+
+    int emo[4] = {MSG_SAIR_EMOTION, 1, 0, 0}; /* 1=happy */
+    sair_broadcast(emo);
+
+    PLOG_I("MSG", "新留言屏幕提示: 未读%d条, 字幕+表情已推送", n);
 }
 
 /** 打字机立即完成(整句全量上屏), TTS stop/打断兜底时调用 */
@@ -3043,6 +3096,9 @@ int main(int argc, char *argv[])
     display_ctrl_start();      /* 会话域息屏管理器(§八需求③) */
     tls_dns_cache_load_config(); /* DNS 缓存时长(面板可热更新) */
 
+    /* 新留言屏幕提示: 后台轮询未读数(30s), 主线程在 Idle 态推字幕+表情 */
+    msg_notify_start(30);
+
     /* 拉起 xwebd 面板守护(rootfs squashfs 只读无法挂 rcS, 借助手进程宿主化, 幂等) */
     if (access("/var/upgrade/xwebd", X_OK) == 0 &&
         system("pidof xwebd >/dev/null 2>&1") != 0)
@@ -3176,6 +3232,18 @@ int main(int argc, char *argv[])
 
         /* 字幕打字机推进 + 自动清屏 */
         subtitle_typing_tick();
+
+        /* 新留言屏幕提示: 仅 Idle 态(不打断对话), 1s 节流 */
+        {
+            static uint64_t last_msg_tick_ms = 0;
+            uint64_t _mt = get_time_ms();
+            if (_mt - last_msg_tick_ms >= 1000 &&
+                state_machine_get_state(&app->sm) == kStateIdle)
+            {
+                last_msg_tick_ms = _mt;
+                msg_notify_tick();
+            }
+        }
 
         /* 每日动画占位维护(60s 节流, 配置变化时生效) */
         boot_push_tick();
@@ -3440,6 +3508,8 @@ int main(int argc, char *argv[])
     {
         audio_recorder_module_destroy(&app->recorder_mod);
     }
+
+    msg_notify_stop();       /* 新留言轮询线程 */
 
     wakeup_destroy(&app->wakeup);
     touch_key_destroy(&app->touch_key);

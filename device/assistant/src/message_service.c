@@ -14,6 +14,9 @@
 #include <string.h>
 #include <time.h>
 #include <stdint.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <sys/prctl.h>
 
 /* cJSON */
 #include "cJSON.h"
@@ -269,4 +272,100 @@ int msg_service_add(const char *sender_name, const char *receiver, const char *c
         cJSON_Delete(root);
     http_response_free(&resp);
     return 0;
+}
+
+/* ==================== 新留言屏幕提示: 后台轮询模块 ====================
+ * 设计: 独立线程每 interval_sec 秒查一次未读数, 数量新增时把增量累加到
+ *       g_pending; 主线程在 Idle 态用 msg_notify_take() 取走并推字幕+表情。
+ *       轮询线程只碰自己的标志位, 不碰屏幕/状态机, 规避线程安全与 20s HTTP 阻塞。
+ */
+static pthread_t g_notify_thread;
+static volatile int g_notify_running = 0;
+static int g_notify_interval_sec = 30;
+static pthread_mutex_t g_notify_mutex = PTHREAD_MUTEX_INITIALIZER;
+static int g_notify_unread = 0;     /* 最近一次查到的未读数(0=无) */
+static int g_notify_ok = 0;         /* 至少成功查过一次(区分"没查到"和"确实0条") */
+
+static void *msg_notify_thread_func(void *arg)
+{
+    (void)arg;
+    prctl(PR_SET_NAME, "msg_notify", 0, 0, 0);
+
+    /* 每 1 秒检查退出标志, 便于快速停机(轮询间隔最大 30s) */
+    int elapsed = g_notify_interval_sec;
+    while (g_notify_running)
+    {
+        if (elapsed >= g_notify_interval_sec)
+        {
+            elapsed = 0;
+            int n = -1;
+            if (msg_service_count(MSG_DEFAULT_READER, &n) == 0 && n >= 0)
+            {
+                pthread_mutex_lock(&g_notify_mutex);
+                g_notify_unread = n;
+                g_notify_ok = 1;
+                pthread_mutex_unlock(&g_notify_mutex);
+                PLOG_D("MSG", "轮询未读数=%d", n);
+            }
+            /* 查询失败: 保留上次结果, 不覆盖为 0, 避免误判"留言已读" */
+        }
+        sleep(1);
+        elapsed++;
+    }
+    return NULL;
+}
+
+void msg_notify_start(int interval_sec)
+{
+    if (g_notify_running)
+        return;
+    if (interval_sec <= 0)
+        interval_sec = 30;
+    g_notify_interval_sec = interval_sec;
+    pthread_mutex_lock(&g_notify_mutex);
+    g_notify_unread = 0;
+    g_notify_ok = 0;
+    pthread_mutex_unlock(&g_notify_mutex);
+
+    g_notify_running = 1;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 32 * 1024);
+    if (pthread_create(&g_notify_thread, &attr, msg_notify_thread_func, NULL) != 0)
+    {
+        PLOG_E("MSG", "新留言轮询线程创建失败, 屏幕提示停用");
+        g_notify_running = 0;
+    }
+    else
+    {
+        PLOG_I("MSG", "新留言轮询线程已启动, 间隔 %ds", g_notify_interval_sec);
+    }
+    pthread_attr_destroy(&attr);
+}
+
+void msg_notify_stop(void)
+{
+    if (!g_notify_running)
+        return;
+    g_notify_running = 0;
+    pthread_join(g_notify_thread, NULL);
+    PLOG_I("MSG", "新留言轮询线程已停止");
+}
+
+int msg_notify_get_unread(int *out_ok)
+{
+    pthread_mutex_lock(&g_notify_mutex);
+    int n = g_notify_unread;
+    if (out_ok)
+        *out_ok = g_notify_ok;
+    pthread_mutex_unlock(&g_notify_mutex);
+    return n;
+}
+
+void msg_notify_clear(void)
+{
+    /* 孩子已播放留言: 立即把可见未读数清零, 主线程去重状态随之复位 */
+    pthread_mutex_lock(&g_notify_mutex);
+    g_notify_unread = 0;
+    pthread_mutex_unlock(&g_notify_mutex);
 }

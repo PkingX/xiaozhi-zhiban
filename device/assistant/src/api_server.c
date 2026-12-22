@@ -125,6 +125,10 @@ void api_server_write_config(void)
     char so_buf[16] = "0";
     if (get_config("SCREEN_OFF_IDLE_SEC", so_buf, sizeof(so_buf)) <= 0 || !so_buf[0])
         snprintf(so_buf, sizeof(so_buf), "0");
+    /* 家长锁(touch_key 域) */
+    char pl_buf[16] = "0";
+    if (get_config("PARENTAL_LOCK", pl_buf, sizeof(pl_buf)) <= 0 || !pl_buf[0])
+        snprintf(pl_buf, sizeof(pl_buf), "0");
     /* DNS 缓存时长(分钟, tls_transport 域) */
     int dns_ttl_min = tls_get_dns_cache_ttl_min();
     /* 当前系统音量(原生 sound 库, 0-40; -1=原生库未加载) */
@@ -136,7 +140,7 @@ void api_server_write_config(void)
         "\"wakeup_cooldown\":%llu,\"ws_ping_interval\":%llu,"
         "\"mcp_endpoint\":\"%s\",\"listening_mode\":\"%s\",\"aec_mode\":\"%s\","
         "\"boot_push_disable\":%d,\"screen_off_idle_sec\":%d,\"volume\":%d,"
-        "\"dns_cache_ttl_min\":%d,"
+        "\"parental_lock\":%d,\"dns_cache_ttl_min\":%d,"
         "\"use_limit\":{\"enable\":%d,\"minutes\":%d,\"spent_sec\":%ld,"
         "\"remain_sec\":%ld,\"locked\":%d,\"delay_until\":%ld,\"delay_tool\":%d,"
         "\"sched\":{\"enable\":%d,\"days\":%d,\"spans\":\"%s\",\"in_span\":%d}}}\n",
@@ -155,6 +159,7 @@ void api_server_write_config(void)
         boot_push_disable_enabled(),
         atoi(so_buf),
         vol,
+        atoi(pl_buf),
         dns_ttl_min,
         use_limit_get_enable(),
         use_limit_get_minutes(),
@@ -486,6 +491,21 @@ void api_server_check_commands(void)
                 sync_config();
                 display_ctrl_reload_config();
                 PLOG_I(TAG, "screen_off_idle_sec=%d 已设置(0=不息屏)", val);
+                api_server_write_config();
+            }
+        }
+        {
+            /* 家长锁: 锁定时吞掉 HOME/BACK 键, 孩子退不出对话/回不到主页菜单。
+             * 音量键不受影响。0=解锁(默认), 1=锁定。落盘到 PARENTAL_LOCK 配置键,
+             * touch_key 线程每次按键实时 get_config 读取, 面板改后即时生效。 */
+            int val = -1;
+            if (parse_json_int(buf, "parental_lock", &val) == 0 && (val == 0 || val == 1))
+            {
+                char pv[16];
+                snprintf(pv, sizeof(pv), "%d", val);
+                set_config("PARENTAL_LOCK", pv, strlen(pv));
+                sync_config();
+                PLOG_I(TAG, "parental_lock=%d 已设置(%s)", val, val ? "锁定HOME/BACK" : "解锁");
                 api_server_write_config();
             }
         }

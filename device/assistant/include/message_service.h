@@ -73,6 +73,30 @@ int msg_service_count(const char *reader, int *out_count);
 int msg_service_add(const char *sender_name, const char *receiver, const char *content,
                     char *out, int out_size);
 
+/* ---- 新留言屏幕提示 (后台轮询 + 主线程消费) ---- */
+
+/**
+ * @brief 启动新留言轮询线程（幂等）。线程每 interval_sec 秒查一次未读数，
+ *        数量新增时把待提示数 +1 累加到内部标志，供主线程在 Idle 态取用。
+ * @param interval_sec 轮询间隔秒数（<=0 用默认 30）
+ */
+void msg_notify_start(int interval_sec);
+
+/** 停止轮询线程（幂等） */
+void msg_notify_stop(void);
+
+/**
+ * @brief 读取轮询线程最近查到的未读数（非阻塞，读共享标志）。
+ * @param out_ok 输出：是否至少成功查询过一次（0=尚未查到/服务未配置，勿提示）
+ * @return 当前未读留言数
+ */
+int msg_notify_get_unread(int *out_ok);
+
+/**
+ * @brief 把可见未读数清零（孩子已播放留言时调用，主线程去重状态随之复位）
+ */
+void msg_notify_clear(void);
+
 #ifdef __cplusplus
 }
 #endif

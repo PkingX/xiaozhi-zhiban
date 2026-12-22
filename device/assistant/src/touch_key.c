@@ -17,10 +17,25 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
+#include <stdlib.h>
 #include <signal.h>
 #include <errno.h>
 #include <sys/prctl.h>
 #include <linux/input.h>
+
+/* ---- 家长锁：读取 PARENTAL_LOCK 配置键(真库 get_config, C1 §5) ----
+ * 每次按键实时读取, 保证面板解锁后即时生效(配置读取很轻, 不缓存)。
+ * 默认解锁: 键不存在或读失败都返回 0(不锁), 避免误锁死设备。 */
+extern int get_config(const char *key, char *value, int value_size);
+#define PARENTAL_LOCK_KEY "PARENTAL_LOCK"
+
+static int parental_lock_enabled(void)
+{
+    char b[16];
+    if (get_config(PARENTAL_LOCK_KEY, b, sizeof(b)) > 0 && b[0])
+        return atoi(b) == 1;
+    return 0;  /* 默认解锁 */
+}
 
 /* 动态定位触摸节点(I1 §3)：扫描 /proc/bus/input/devices 中 N: Name="goodix-ts"
  * 对应 H: Handlers=eventN —— msg_server 的 eventN 序号按枚举序解析, 不可硬编码 */
@@ -149,6 +164,13 @@ static void *touchkey_thread_func(void *arg)
                 if (display_ctrl_notify_input())
                 {
                     PLOG_I("KEY", "息屏态按键, 仅亮屏不透传");
+                    continue;
+                }
+                /* 家长锁: 锁定时吞掉 HOME/BACK, 不退对话/不回主页菜单。
+                 * 仅拦 sair 自身的处理; 音量键(VOLUP/VOLDOWN)不在此分支, 不受影响。 */
+                if (parental_lock_enabled())
+                {
+                    PLOG_I("KEY", "家长锁已启用, 忽略按键 code=%d", ev.code);
                     continue;
                 }
                 tk->pending_key = ev.code;

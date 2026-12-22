@@ -612,6 +612,9 @@ static int exec_tool(mcp_handler_t *mcp, const char *name, const char *args_json
         if (msg_service_list(MSG_DEFAULT_READER, 1, result, result_size, &n) < 0)
             return 0; /* msg_service_list 已把友好提示写入 result */
         PLOG_I("MCP", "message_list: 拉取%d条留言", n);
+        /* 已播报: 立即清掉屏幕提示的可见未读数, 避免字幕反复提示已读留言 */
+        if (n > 0)
+            msg_notify_clear();
         return 0;
     }
 

@@ -1830,6 +1830,7 @@ async function refreshConfig() {
         if (r.wakeup_cooldown) $('cfgWakeupCooldown').value = Math.round(r.wakeup_cooldown / 1000);
         if (r.ws_ping_interval) $('cfgWsPingInterval').value = Math.round(r.ws_ping_interval / 1000);
         if (r.boot_push_disable !== undefined) $('cfgBootPushDisable').checked = false; /* 死锁缺陷禁用: 强制关, 见 bootPushModal */
+        if (r.parental_lock !== undefined) $('cfgParentalLock').checked = (r.parental_lock === 1);
         if (r.screen_off_idle_sec !== undefined) $('cfgScreenOffSec').value = r.screen_off_idle_sec;
         if (r.dns_cache_ttl_min !== undefined) $('cfgDnsCacheTtl').value = r.dns_cache_ttl_min;
         if (r.volume !== undefined && r.volume >= 0) {
@@ -2120,6 +2121,8 @@ async function saveAssistantConfig() {
     var customWsUrl = $('cfgCustomWsUrl').value.trim();
     config.custom_ws_url = customWsUrl;
     config.boot_push_disable = $('cfgBootPushDisable').checked ? 1 : 0;
+    /* 家长锁: 0=解锁(默认), 1=锁定HOME/BACK */
+    config.parental_lock = $('cfgParentalLock').checked ? 1 : 0;
     /* DNS 缓存时长(分钟, 0=禁用) */
     var dnsCacheTtl = parseInt($('cfgDnsCacheTtl').value);
     if (!isNaN(dnsCacheTtl) && dnsCacheTtl >= 0) config.dns_cache_ttl_min = dnsCacheTtl;
@@ -2186,6 +2189,7 @@ async function restoreAssistantDefaults() {
             screen_off_idle_sec: 0,
             custom_ws_url: '',
             boot_push_disable: 0,
+            parental_lock: 0,
             dns_cache_ttl_min: 30,
             use_limit_enable: 0,
             use_limit_minutes: 60,
