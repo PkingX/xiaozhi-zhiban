@@ -378,6 +378,13 @@
                     </label>
                     <span class="use-limit-label">拦截每日动画 <span class="tip-ico" data-tip="拦截开机联网成功后自动播放的每日推送动画。该功能因已知死锁缺陷暂不可用，点击本行查看详情。" tabindex="-1">!</span> <span class="form-hint" style="color:#e67e22">[暂不可用]</span></span>
                   </div>
+                  <div class="use-limit-row">
+                    <label class="svc-toggle use-limit-switch">
+                      <input type="checkbox" id="cfgParentalLock">
+                      <span class="svc-toggle-track"><span class="svc-toggle-thumb"></span></span>
+                    </label>
+                    <span class="use-limit-label">家长锁 <span class="tip-ico" data-tip="开启后，孩子按 HOME/BACK 键将无法退出对话、回到主页菜单（按键被忽略）。音量调节不受影响。解锁即时生效。注意：仅拦截助手自身的按键处理，原厂系统若独立响应主页键可能仍可进入菜单。" tabindex="-1">!</span> <span class="form-hint">默认关闭</span></span>
+                  </div>
                 </div>
               </details>
 
@@ -616,6 +623,7 @@
         <ul>
           <li><strong>MCP 接入点 / 当前 WS URL</strong> — 实时显示当前生效地址；接入点从 xiaozhi.me 控制台获取，自建服务器填 WS URL，修改后保存生效</li>
           <li><strong>每日使用时长管理</strong>（默认折叠）— 每日对话时长上限、使用时段限制（星期+多时段，支持跨午夜）、语音「再玩N分钟」、家长临时延长。达限后锁定唤醒，次日自动解锁</li>
+          <li><strong>家长锁</strong> — 开启后孩子按 HOME/BACK 键无法退出对话、回到主页菜单（按键被忽略），音量调节不受影响，解锁即时生效。仅拦截助手自身按键处理，原厂系统若独立响应主页键可能仍可进菜单</li>
           <li><strong>激活</strong> — 助手运行但未激活时点「激活」，获取激活码完成绑定；需设备 WiFi 已连接且能访问激活服务</li>
           <li>各配置项的详细说明：将鼠标悬停在 <strong>!</strong> 小图标上查看</li>
         </ul>
